@@ -1,5 +1,7 @@
 #pragma once
 
+int validDate(const char *value);
+
 typedef struct Nodo{
   void *inf;
   struct Nodo *ant, *prox;

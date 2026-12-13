@@ -30,54 +30,13 @@ static int integerValueOutOfRange(const char *value)
     return errno == ERANGE || parsed < INT32_MIN || parsed > INT32_MAX;
 }
 
-/* ----------------------------------------------------------------------------------------------
-    Objetivo:   Verifica se uma data está no formato YYYY-MM-DD e se representa uma data válida.
-    Parametros: String contendo a data a ser validada.
-    Retorno:    INT
-                1 - Data válida.
-                0 - Data inválida.
-   ---------------------------------------------------------------------------------------------*/
-static int validDate(const char *value)
+static int validateDateForColumn(const char *column, const char *value)
 {
-    int year, month, day;
-    int daysInMonth[] = {
-        31, 28, 31, 30, 31, 30,
-        31, 31, 30, 31, 30, 31
-    };
+    if (value == NULL || value == COLUNA_NULL || validDate(value))
+        return 1;
 
-    if (value == NULL || strlen(value) != 10)
-        return 0;
-
-    if (value[4] != '-' || value[7] != '-')
-        return 0;
-
-    for (int i = 0; i < 10; i++)
-    {
-        if (i != 4 && i != 7 && !isdigit((unsigned char)value[i]))
-            return 0;
-    }
-
-    year = (value[0] - '0') * 1000 +
-           (value[1] - '0') * 100 +
-           (value[2] - '0') * 10 +
-           (value[3] - '0');
-
-    month = (value[5] - '0') * 10 +
-            (value[6] - '0');
-
-    day = (value[8] - '0') * 10 +
-          (value[9] - '0');
-
-    if (year < 1 || month < 1 || month > 12)
-        return 0;
-
-    if (year % 400 == 0 || (year % 4 == 0 && year % 100 != 0))
-        daysInMonth[1] = 29;
-
-    if (day < 1 || day > daysInMonth[month - 1])
-        return 0;
-
-    return 1;
+    printf("ERROR: invalid DATE value for column \"%s\" (expected YYYY-MM-DD).\n", column);
+    return 0;
 }
 
 /* ----------------------------------------------------------------------------------------------
@@ -718,6 +677,21 @@ int finalizaInsert(char *nome, column *c, int tamTupla)
             memcpy(bufferTuple + offsetBuffer, &valorChar, sizeof(char));
             offsetBuffer += sizeof(valorChar);
         }
+        else if (auxT[t].tipo == 'T')
+        {
+            int isNull = bufferTuple[offsetNull - 1] != 0;
+            if (!isNull && !validDate(auxC->valorCampo))
+            {
+                printf("ERROR: invalid DATE value for column \"%s\" (expected YYYY-MM-DD).\n", auxC->nomeCampo);
+                erro = ERRO_NO_TIPO_DATE;
+                goto fim;
+            }
+
+            memset(bufferTuple + offsetBuffer, 0, 10);
+            if (!isNull)
+                memcpy(bufferTuple + offsetBuffer, auxC->valorCampo, 10);
+            offsetBuffer += 10;
+        }
     }
     erro = SUCCESS;
     pagina->nrec++;
@@ -785,6 +759,10 @@ void insert(rc_insert *s_insert)
                         printf("ERROR: integer value out of range for column \"%s\" (expected: %d to %d).\n", esquema->nome, INT32_MIN, INT32_MAX);
                         flag = 1;
                     }
+                    else if (esquema->tipo == 'T' && !validateDateForColumn(esquema->nome, valor))
+                    {
+                        flag = 1;
+                    }
                     else if (esquema->tipo == 'S' && valor != NULL && valor != COLUNA_NULL && (int)strlen(valor) > esquema->tam)
                     {
                         printf("ERROR: value too long for column \"%s\" (max: %d, received: %d).\n", esquema->nome, esquema->tam, (int)strlen(valor));
@@ -820,6 +798,11 @@ void insert(rc_insert *s_insert)
                     s_insert->type[i] = 'C';
                 }
 
+                if (s_insert->type[i] == 'S' && tabela->esquema[i].tipo == 'T')
+                {
+                    s_insert->type[i] = 'T';
+                }
+
                 if (s_insert->type[i] == 'I' && tabela->esquema[i].tipo == 'D')
                 {
                     s_insert->type[i] = 'D';
@@ -830,6 +813,10 @@ void insert(rc_insert *s_insert)
                     if (tabela->esquema[i].tipo == 'I' && s_insert->values[i] != NULL && s_insert->values[i] != COLUNA_NULL && integerValueOutOfRange(s_insert->values[i]))
                     {
                         printf("ERROR: integer value out of range for column \"%s\" (expected: %d to %d).\n", tabela->esquema[i].nome, INT32_MIN, INT32_MAX);
+                        flag = 1;
+                    }
+                    else if (tabela->esquema[i].tipo == 'T' && !validateDateForColumn(tabela->esquema[i].nome, s_insert->values[i]))
+                    {
                         flag = 1;
                     }
                     else if (tabela->esquema[i].tipo == 'S' && s_insert->values[i] != NULL && s_insert->values[i] != COLUNA_NULL && (int)strlen(s_insert->values[i]) > tabela->esquema[i].tam)
@@ -915,7 +902,7 @@ inf_where *novoTokenWhere(char *str, int id)
 {
     inf_where *novo = uffslloc(sizeof(inf_where));
     novo->id = id;
-    char *tk = uffslloc(sizeof(char) * strlen(str));
+    char *tk = uffslloc(sizeof(char) * (strlen(str) + 1));
     strcpy(tk, str);
     novo->token = (void *)tk;
     return novo;
@@ -979,7 +966,7 @@ void printConsulta(Lista *proj, Lista *result)
     {
         inf_where *jw = (inf_where *)(j->inf);
 
-        if (jw->id == (int)'S')
+        if (jw->id == (int)'S' || jw->id == (int)'T')
             printf(" %-20s ", (char *)(i->inf));
         else
             printf(" %-10s ", (char *)(i->inf));
@@ -991,7 +978,7 @@ void printConsulta(Lista *proj, Lista *result)
     for (Nodo *j = ((Lista *)(result->prim->inf))->prim; j; j = j->prox)
     {
         inf_where *jw = (inf_where *)(j->inf);
-        printf("%s", (jw->id == (int)'S') ? "----------------------" : "------------");
+        printf("%s", (jw->id == (int)'S' || jw->id == (int)'T') ? "----------------------" : "------------");
         if (j->prox)
             printf("+");
     }
@@ -1006,12 +993,12 @@ void printConsulta(Lista *proj, Lista *result)
 
             if (ij->token == COLUNA_NULL)
             {
-                if (ij->id == 'S')
+                if (ij->id == 'S' || ij->id == 'T')
                     printf(" %-20s ", "NULL");
                 else
                     printf(" %-10s ", "NULL");
             }
-            else if (ij->id == 'S')
+            else if (ij->id == 'S' || ij->id == 'T')
                 printf(" %-20s ", (char *)ij->token);
             else if (ij->id == 'I')
             {
@@ -1072,6 +1059,13 @@ void adcResultado(Lista *resultado, tupla *tuple, int *indiceProj, int qtdColuna
             double *n = uffslloc(sizeof(double));
             *n = *(double *)(c->valorCampo);
             nw->token = (void *)n;
+        }
+        else if (c->tipoCampo == 'T')
+        {
+            char *str = uffslloc(11);
+            memcpy(str, c->valorCampo, 10);
+            str[10] = '\0';
+            nw->token = str;
         }
         listNw[i] = nw;
     }
@@ -1249,6 +1243,9 @@ int validaTypesUpdate(inf_query *query, tp_table *esquema, struct fs_objects obj
                    columnName, expectedType, valueType);
             return 0;
         }
+
+        if (expectedType == 'T' && !validateDateForColumn(columnName, newValue))
+            return 0;
 
         // Validações específicas por tipo
         if (expectedType == 'I')

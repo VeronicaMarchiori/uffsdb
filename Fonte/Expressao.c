@@ -42,12 +42,45 @@ char buscaTipoObjecto(inf_where *iw,tupla *tuple){
   char tipo = iw->id;
   if(iw->id == OBJETO){
     char c = buscaColuna(tuple,(char *)iw->token)->tipoCampo;
-    tipo = (c == 'S' || c == 'C') ? STRING : VALUE_NUMBER;
+    tipo = (c == 'S' || c == 'C' || c == 'T') ? STRING : VALUE_NUMBER;
   }
   return tipo;
 }
 
+static int isDateColumn(inf_where *expression, tupla *tuple)
+{
+  if (!expression || expression->id != OBJETO)
+    return 0;
+  column *c = buscaColuna(tuple, (char *)expression->token);
+  return c && c->tipoCampo == 'T';
+}
+
+static int isValidDateLiteral(inf_where *expression)
+{
+  if (!expression || expression->id != STRING)
+    return 0;
+  const char *literal = (const char *)expression->token;
+  if (strlen(literal) != 12 || literal[0] != '\'' || literal[11] != '\'')
+    return 0;
+  char date[11];
+  memcpy(date, literal + 1, 10);
+  date[10] = '\0';
+  return validDate(date);
+}
+
 char validaExp(Lista *l,tupla *tuple){
+    for(Nodo *i = l->prim; i; i = i->prox){
+        inf_where *iw = (inf_where *)(i->inf);
+        if(iw->id == RELACIONAL && i->ant && i->prox){
+            inf_where *left = (inf_where *)i->ant->inf;
+            inf_where *right = (inf_where *)i->prox->inf;
+            if ((isDateColumn(left, tuple) && right->id == STRING && !isValidDateLiteral(right)) ||
+                (isDateColumn(right, tuple) && left->id == STRING && !isValidDateLiteral(left))) {
+                printf("WHERE DATE comparison requires a valid YYYY-MM-DD literal.\n");
+                return 0;
+            }
+        }
+    }
     for(Nodo *i = l->prim; i; i = i->prox){
         inf_where *iw = (inf_where *)(i->inf);
         char tipo1 = buscaTipoObjecto(iw, tuple);
@@ -171,7 +204,7 @@ void substitui(Lista *l,tupla *tuple){
       column *c = buscaColuna(tuple,(char *)(iw->token));
       iw->token = converter(c->tipoCampo,c->valorCampo);
       if(iw->token == COLUNA_NULL) iw->id = NULLA;
-      else if(c->tipoCampo == 'S' || c->tipoCampo == 'C') iw->id = STRING;
+      else if(c->tipoCampo == 'S' || c->tipoCampo == 'C' || c->tipoCampo == 'T') iw->id = STRING;
       else if(c->tipoCampo == 'I' || c->tipoCampo == 'D') iw->id = VALUE_NUMBER;
     }
     else if(iw->id == VALUE_NUMBER){//todo inteiro vai pra double.
@@ -191,7 +224,7 @@ column *buscaColuna(tupla *tuple, char *str){
 
 void *converter(char tipo,char* valor){
     if(valor == COLUNA_NULL) return COLUNA_NULL;
-    if(tipo == 'S' || tipo == 'C'){
+    if(tipo == 'S' || tipo == 'C' || tipo == 'T'){
         char *str = uffslloc(sizeof(char)*strlen(valor)+3);
         str[0] = '\0'; //não retire.
         strcat(str,"'");

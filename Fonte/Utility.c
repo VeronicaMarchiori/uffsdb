@@ -1,9 +1,37 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #include "memoryContext.h"
 #include "Utility.h"
+
+int validDate(const char *value)
+{
+  static const int daysInMonth[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  int year, month, day;
+
+  if (value == NULL || strlen(value) != 10 || value[4] != '-' || value[7] != '-')
+    return 0;
+
+  for (int i = 0; i < 10; i++)
+    if (i != 4 && i != 7 && !isdigit((unsigned char)value[i]))
+      return 0;
+
+  year = (value[0] - '0') * 1000 + (value[1] - '0') * 100 +
+         (value[2] - '0') * 10 + (value[3] - '0');
+  month = (value[5] - '0') * 10 + (value[6] - '0');
+  day = (value[8] - '0') * 10 + (value[9] - '0');
+
+  if (year < 1 || month < 1 || month > 12)
+    return 0;
+
+  int maxDay = daysInMonth[month - 1];
+  if (month == 2 && (year % 400 == 0 || (year % 4 == 0 && year % 100 != 0)))
+    maxDay = 29;
+
+  return day >= 1 && day <= maxDay;
+}
 
 Nodo *novoNodo(void *inf){
   Nodo *novo = uffslloc(sizeof(Nodo));
